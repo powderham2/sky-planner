@@ -22,7 +22,7 @@ table{width:100%;border-collapse:collapse;font-size:.88rem}
 th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
 th{color:var(--acc);font-weight:600}
 .bn td{white-space:normal}.bn>div{position:sticky;left:8px;max-width:min(820px,calc(100vw - 72px));padding-left:10px;border-left:3px solid var(--acc)}
-.find{display:grid;grid-template-columns:auto 1fr auto;gap:8px;margin-top:10px}.find button{margin:0;font-size:.95rem}select{padding:9px;font-size:1rem;border-radius:8px;border:1px solid var(--line);background:#0b1020;color:var(--fg)}
+.find{display:grid;grid-template-columns:auto minmax(5.5em,1fr) auto;gap:8px;margin-top:10px}.find button{margin:0;font-size:.95rem}select{padding:9px;font-size:1rem;border-radius:8px;border:1px solid var(--line);background:#0b1020;color:var(--fg)}
 h2{font-size:1.05rem;color:var(--acc);margin:0 0 6px}
 </style>
 </head>
@@ -46,11 +46,11 @@ h2{font-size:1.05rem;color:var(--acc);margin:0 0 6px}
     <div><label for="lon">Longitude (+E)</label><input id="lon" type="number" step="any" placeholder="auto"></div>
     <div><label for="tst">Date and time</label><input id="tst" type="datetime-local"></div>
   </div>
-  <div style="margin-top:10px"><label for="rows">Rows per table</label><input id="rows" type="number" min="3" max="500" value="30"></div>
+  <div class="grid" style="margin-top:10px"><div><label for="rows">Rows per table</label><input id="rows" type="number" min="3" max="500" value="30"></div><div><label>Moon</label><div id="moon" style="font-size:.9rem">Needs location</div></div></div>
   <button id="here" type="button">Use phone time &amp; location</button>
   <button id="go">Find objects</button>
   <div class="find">
-    <select id="scat" aria-label="Catalogue"><option>NGC</option><option selected>Messier</option><option>Caldwell</option></select>
+    <select id="scat" aria-label="Catalogue"><option value="NGC">NGC</option><option value="Messier" selected>Mes</option><option value="Caldwell">Cal</option></select>
     <input id="snum" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="Number" aria-label="Object number">
     <button id="findOne" type="button">Find Specific Object</button>
   </div>
@@ -315,12 +315,37 @@ function window_(now,lat,lon){
  for(let t=start;t<=end;t+=STEP){const[r,d]=sunEq(t);if(altAz(r,d,t,lat,lon)[0]>=-18){end=t;break;}} // dawn cuts it short
  return{start,end};}
 
+// ---------- Moon (Schlyter, main perturbations; times good to a few minutes) ----------
+function moon(t){const d=jdOf(t)-2451543.5,S=(a)=>Math.sin(a*D2R);
+ const N=125.1228-.0529538083*d,w=318.0634+.1643573223*d,M=norm(115.3654+13.0649929509*d);
+ const[v,r]=kepler(M,.0549),n=N*D2R,u=(v+w)*D2R,i=5.1454*D2R;
+ const x=r*(Math.cos(n)*Math.cos(u)-Math.sin(n)*Math.sin(u)*Math.cos(i)),y=r*(Math.sin(n)*Math.cos(u)+Math.cos(n)*Math.sin(u)*Math.cos(i)),z=r*Math.sin(u)*Math.sin(i);
+ let lon=Math.atan2(y,x)/D2R,lat=Math.atan2(z,Math.hypot(x,y))/D2R;
+ const Ms=356.047+.9856002585*d,Ls=Ms+282.9404+4.70935e-5*d,Lm=M+w+N,D=Lm-Ls,F=Lm-N;
+ lon+=-1.274*S(M-2*D)+.658*S(2*D)-.186*S(Ms)-.059*S(2*M-2*D)-.057*S(M-2*D+Ms)+.053*S(M+2*D)+.046*S(2*D-Ms)+.041*S(M-Ms)-.035*S(D)-.031*S(M+Ms);
+ lat+=-.173*S(F-2*D)-.055*S(M-F-2*D)-.046*S(M+F-2*D)+.033*S(F+2*D)+.017*S(2*M+F);
+ const c=Math.cos(lat*D2R),[ra,dec]=eqFromEcl(c*Math.cos(lon*D2R),c*Math.sin(lon*D2R),Math.sin(lat*D2R),d);
+ return{ra,dec,elong:norm(lon-Ls)};}
+function moonText(W,lat,lon){
+ const up=t=>{const m=moon(t);return altAz(m.ra,m.dec,t,lat,lon)[0]>.125;};
+ const e=moon((W.start+W.end)/2).elong,pct=Math.round((1-Math.cos(e*D2R))*50);
+ const name=e<6||e>354?"New moon":e<84?"Waxing crescent":e<96?"First quarter":e<174?"Waxing gibbous":e<186?"Full moon":e<264?"Waning gibbous":e<276?"Last quarter":"Waning crescent";
+ const ev=[];let was=up(W.start),first=was;
+ for(let t=W.start+6e4;t<=W.end;t+=6e4){const is=up(t);if(is!==was){ev.push((is?"Rises ":"Sets ")+hhmm(t));was=is;}}
+ const times=ev.length?ev.join(", "):first?"Up all viewing period":"No moon during viewing period";
+ return`${name}, ${pct}% lit<br><b>${times}</b>`;}
+function showMoon(){
+ const lat=parseFloat($("lat").value),lon=parseFloat($("lon").value),now=$("tst").value?+new Date($("tst").value):Date.now();
+ if(isNaN(lat)||isNaN(lon)){$("moon").textContent="Needs location";return;}
+ const W=window_(now,lat,lon);
+ $("moon").innerHTML=W?moonText(W,lat,lon):"No astronomical night";}
+
 // ---------- Main ----------
 function getLoc(){return new Promise((res,rej)=>{
  const la=parseFloat($("lat").value),lo=parseFloat($("lon").value);
- if(!isNaN(la)&&!isNaN(lo))return res([la,lo,"manual"]);
+ if(!isNaN(la)&&!isNaN(lo)){showMoon();return res([la,lo,"manual"]);}
  if(!navigator.geolocation)return rej("Geolocation not available – enter latitude/longitude manually.");
- navigator.geolocation.getCurrentPosition(p=>{$("lat").value=p.coords.latitude.toFixed(4);$("lon").value=p.coords.longitude.toFixed(4);res([p.coords.latitude,p.coords.longitude,"device"]);},
+ navigator.geolocation.getCurrentPosition(p=>{$("lat").value=p.coords.latitude.toFixed(4);$("lon").value=p.coords.longitude.toFixed(4);showMoon();res([p.coords.latitude,p.coords.longitude,"device"]);},
   e=>rej("Could not get location ("+e.message+"). Enter latitude/longitude manually."),{timeout:15000});});}
 
 function table(title,rows,note){
@@ -336,7 +361,7 @@ async function run(){
  if(!(mag>=1&&mag<=16)){msg.className="err";msg.textContent="Magnitude must be between 1 and 16.";return;}
  for(const k in L)if(!(L[k]>=0&&L[k]<=90)){msg.className="err";msg.textContent="Horizon values must be between 0 and 90.";return;}
  let loc;try{loc=await getLoc();}catch(e){msg.className="err";msg.textContent=e;return;}
- if(!timeEdited)setNow();
+ if(!timeEdited)setNow();showMoon();
  const[lat,lon]=loc,now=$("tst").value?+new Date($("tst").value):Date.now();
  const W=window_(now,lat,lon);
  if(!W){msg.className="err";msg.textContent="No astronomical night (Sun below −18°) found in the next 36 hours at this location.";return;}
@@ -401,7 +426,7 @@ async function findOne(){
  for(const k in L)if(!(L[k]>=0&&L[k]<=90))return fail("Horizon values must be between 0 and 90.");
  msg.textContent="Locating…";
  let loc;try{loc=await getLoc();}catch(e){return fail(e);}
- if(!timeEdited)setNow();
+ if(!timeEdited)setNow();showMoon();
  const[lat,lon]=loc,now=$("tst").value?+new Date($("tst").value):Date.now(),W=window_(now,lat,lon);
  if(!W)return fail("No astronomical night found in the next 36 hours at this location.");
  let from=null,to=null,best=null;
@@ -428,10 +453,11 @@ function usePhone(){
  const msg=$("msg");msg.className="note";
  if(!navigator.geolocation){msg.textContent="Location not available. Enter latitude/longitude.";return;}
  msg.textContent="Getting location…";
- navigator.geolocation.getCurrentPosition(p=>{$("lat").value=p.coords.latitude.toFixed(4);$("lon").value=p.coords.longitude.toFixed(4);msg.textContent="Time and location filled from this device.";},
+ navigator.geolocation.getCurrentPosition(p=>{$("lat").value=p.coords.latitude.toFixed(4);$("lon").value=p.coords.longitude.toFixed(4);showMoon();msg.textContent="Time and location filled from this device.";},
   e=>{msg.className="err";msg.textContent="Could not get location ("+e.message+"). Enter latitude/longitude.";},{enableHighAccuracy:true,timeout:15000});}
 $("tst").oninput=()=>{timeEdited=!!$("tst").value;};
 $("here").onclick=usePhone;
+for(const id of["lat","lon","tst"])$(id).addEventListener("change",showMoon);
 if(/Android/i.test(navigator.userAgent))usePhone();
 
 // ---------- NGC catalogue (OpenNGC NGC.csv) ----------
